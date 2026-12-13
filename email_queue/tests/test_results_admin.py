@@ -13,7 +13,7 @@ from email_queue.models import EmailClick, QueuedEmail
 class EmailResultsTest(TestCase):
     def setUp(self):
         self.now = timezone.now()
-        self.url = reverse("admin:email_queue_queuedemail_results")
+        self.url = reverse("admin:email_queue_emailclick_results")
         self.staff = get_user_model().objects.create_user(username="staff", password="x", is_staff=True)
 
     def _email(self, email_type, to, days_ago=1, status="sent", clicks=0):
@@ -60,7 +60,7 @@ class EmailResultsTest(TestCase):
         self._email("promo", "a@example.com", days_ago=2, clicks=1)
         self._email("promo", "b@example.com", days_ago=2)
         self._email("old_promo", "c@example.com", days_ago=40)
-        self._login("view_queuedemail")
+        self._login("view_emailclick")
 
         response = self.client.get(self.url)
 
@@ -71,14 +71,14 @@ class EmailResultsTest(TestCase):
 
     def test_page_can_show_all_time_and_ignores_an_unknown_period(self):
         self._email("old_promo", "c@example.com", days_ago=400)
-        self._login("view_queuedemail")
+        self._login("view_emailclick")
 
         self.assertContains(self.client.get(self.url, {"period": "all"}), "old_promo")
         response = self.client.get(self.url, {"period": "nonsense"})
         self.assertNotContains(response, "old_promo")
         self.assertContains(response, "No emails were sent in this period.")
 
-    def test_page_needs_permission_to_view_queued_emails(self):
+    def test_page_needs_permission_to_view_email_clicks(self):
         self._login()
         self.assertEqual(self.client.get(self.url).status_code, 403)
 
@@ -87,7 +87,7 @@ class EmailResultsTest(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertIn("/login/", response["Location"])
 
-    def test_queued_emails_list_links_to_the_page(self):
-        self._login("view_queuedemail")
-        response = self.client.get(reverse("admin:email_queue_queuedemail_changelist"))
+    def test_email_clicks_list_links_to_the_page(self):
+        self._login("view_emailclick")
+        response = self.client.get(reverse("admin:email_queue_emailclick_changelist"))
         self.assertContains(response, f'<a href="{self.url}">Email results</a>', html=True)

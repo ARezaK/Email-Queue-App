@@ -39,7 +39,7 @@
             <td style="text-align: right;">{{ row.sent }}</td>
             <td style="text-align: right;">{{ row.clicked }}</td>
             <td style="text-align: right;">{{ row.click_rate|floatformat:1 }}%</td>
-            <td style="text-align: right;">{{ row.clicks }}</td>
+            <td style="text-align: right;"><a href="{{ row.clicks_url }}">{{ row.clicks }}</a></td>
             <td>{{ row.last_sent_at }}</td>
         </tr>
         {% endfor %}

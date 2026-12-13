@@ -62,7 +62,6 @@ def email_results(since=None):
 
 @admin.register(QueuedEmail)
 class QueuedEmailAdmin(admin.ModelAdmin):
-    change_list_template = "admin/email_queue/queuedemail/change_list.html"
     list_display = [
         "id",
         "email_type",
@@ -185,54 +184,12 @@ class QueuedEmailAdmin(admin.ModelAdmin):
         urls = super().get_urls()
         custom_urls = [
             path(
-                "results/",
-                self.admin_site.admin_view(self.results_view),
-                name="email_queue_queuedemail_results",
-            ),
-            path(
                 "<int:email_id>/preview/",
                 self.admin_site.admin_view(self.preview_email_view),
                 name="email_queue_queuedemail_preview",
             ),
         ]
         return custom_urls + urls
-
-    def changelist_view(self, request, extra_context=None):
-        extra_context = {
-            **(extra_context or {}),
-            "results_url": reverse(f"{self.admin_site.name}:email_queue_queuedemail_results"),
-        }
-        return super().changelist_view(request, extra_context=extra_context)
-
-    def results_view(self, request):
-        """Sent and clicked counts for each email type."""
-        if not self.has_view_permission(request):
-            raise PermissionDenied
-
-        period = request.GET.get("period", RESULTS_DEFAULT_PERIOD)
-        days_by_period = {value: days for value, _, days in RESULTS_PERIODS}
-        if period not in days_by_period:
-            period = RESULTS_DEFAULT_PERIOD
-        days = days_by_period[period]
-        since = timezone.now() - timedelta(days=days) if days is not None else None
-
-        rows = email_results(since)
-        changelist_url = reverse(f"{self.admin_site.name}:email_queue_queuedemail_changelist")
-        for row in rows:
-            row["sent_url"] = f"{changelist_url}?status__exact=sent&email_type={row['email_type']}"
-
-        context = {
-            **self.admin_site.each_context(request),
-            "title": "Email results",
-            "opts": self.model._meta,
-            "rows": rows,
-            "periods": [(value, label) for value, label, _ in RESULTS_PERIODS],
-            "period": period,
-            "total_sent": sum(row["sent"] for row in rows),
-            "total_clicked": sum(row["clicked"] for row in rows),
-            "changelist_url": changelist_url,
-        }
-        return render(request, "admin/email_queue/results.html", context)
 
     def preview_email_view(self, request, email_id):
         """Custom view to preview rendered email"""
@@ -272,6 +229,7 @@ class QueuedEmailAdmin(admin.ModelAdmin):
 
 @admin.register(EmailClick)
 class EmailClickAdmin(admin.ModelAdmin):
+    change_list_template = "admin/email_queue/emailclick/change_list.html"
     list_display = [
         "id",
         "queued_email_link",
@@ -325,6 +283,55 @@ class EmailClickAdmin(admin.ModelAdmin):
     def has_add_permission(self, request):
         """Disable manual creation of click records"""
         return False
+
+    def get_urls(self):
+        custom_urls = [
+            path(
+                "results/",
+                self.admin_site.admin_view(self.results_view),
+                name="email_queue_emailclick_results",
+            ),
+        ]
+        return custom_urls + super().get_urls()
+
+    def changelist_view(self, request, extra_context=None):
+        extra_context = {
+            **(extra_context or {}),
+            "results_url": reverse(f"{self.admin_site.name}:email_queue_emailclick_results"),
+        }
+        return super().changelist_view(request, extra_context=extra_context)
+
+    def results_view(self, request):
+        """Sent and clicked counts for each email type."""
+        if not self.has_view_permission(request):
+            raise PermissionDenied
+
+        period = request.GET.get("period", RESULTS_DEFAULT_PERIOD)
+        days_by_period = {value: days for value, _, days in RESULTS_PERIODS}
+        if period not in days_by_period:
+            period = RESULTS_DEFAULT_PERIOD
+        days = days_by_period[period]
+        since = timezone.now() - timedelta(days=days) if days is not None else None
+
+        rows = email_results(since)
+        changelist_url = reverse(f"{self.admin_site.name}:email_queue_emailclick_changelist")
+        sent_emails_url = reverse(f"{self.admin_site.name}:email_queue_queuedemail_changelist")
+        for row in rows:
+            row["sent_url"] = f"{sent_emails_url}?status__exact=sent&email_type={row['email_type']}"
+            row["clicks_url"] = f"{changelist_url}?queued_email__email_type={row['email_type']}"
+
+        context = {
+            **self.admin_site.each_context(request),
+            "title": "Email results",
+            "opts": self.model._meta,
+            "rows": rows,
+            "periods": [(value, label) for value, label, _ in RESULTS_PERIODS],
+            "period": period,
+            "total_sent": sum(row["sent"] for row in rows),
+            "total_clicked": sum(row["clicked"] for row in rows),
+            "changelist_url": changelist_url,
+        }
+        return render(request, "admin/email_queue/results.html", context)
 
 
 class EmailUnsubscribeAdminForm(forms.ModelForm):

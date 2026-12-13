@@ -639,11 +639,11 @@ def create_subscription(request):
 - See which emails drive the most traffic
 - Analyze click patterns
 
-**Email results page:** `/admin/email_queue/queuedemail/results/`, also linked as "Email results" at the
-top of the Queued Emails list. For each email type it shows how many were sent, how many of those
+**Email results page:** `/admin/email_queue/emailclick/results/`, also linked as "Email results" at the
+top of the Email Clicks list. For each email type it shows how many were sent, how many of those
 were clicked at least once, the click rate, the total clicks and when the last one was sent. Pick the
 period the emails were sent in: last 7, 30 or 90 days, last year, or all time. It needs permission to
-view queued emails. Some mail providers and security scanners open every link before the person sees
+view email clicks. Some mail providers and security scanners open every link before the person sees
 the email; those are counted as clicks, so the real rate can be lower. Clicks from the plain text
 version of an email are not counted.
 
