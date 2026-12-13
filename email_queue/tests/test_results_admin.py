@@ -64,7 +64,7 @@ class EmailResultsTest(TestCase):
 
         response = self.client.get(self.url)
 
-        self.assertContains(response, "<td>promo</td>", html=True)
+        self.assertContains(response, "promo (<a href=")
         self.assertContains(response, "50.0%")
         self.assertNotContains(response, "old_promo")
         self.assertContains(response, "<strong>Last 30 days</strong>", html=True)

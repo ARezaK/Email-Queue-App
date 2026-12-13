@@ -116,7 +116,7 @@ class SendVersionTest(TestCase):
         email = self._queue()
         self.assertEqual(email.version, "")
 
-        with patch("email_queue.versions.random.choice", return_value="short"):
+        with patch("email_queue.email_tests.random.choice", return_value="short"):
             self.assertTrue(send_queued_email(email))
 
         email.refresh_from_db()
@@ -126,7 +126,7 @@ class SendVersionTest(TestCase):
 
     def test_the_original_is_recorded_as_original(self):
         email = self._queue()
-        with patch("email_queue.versions.random.choice", return_value="original"):
+        with patch("email_queue.email_tests.random.choice", return_value="original"):
             send_queued_email(email)
         email.refresh_from_db()
         self.assertEqual(email.version, "original")
@@ -134,7 +134,7 @@ class SendVersionTest(TestCase):
 
     def test_a_retry_keeps_the_version_of_the_first_attempt(self):
         email = self._queue(version="new_subject", status="failed")
-        with patch("email_queue.versions.random.choice", return_value="short"):
+        with patch("email_queue.email_tests.random.choice", return_value="short"):
             send_queued_email(email)
         email.refresh_from_db()
         self.assertEqual(email.version, "new_subject")
@@ -142,7 +142,7 @@ class SendVersionTest(TestCase):
 
     def test_a_version_removed_from_settings_is_picked_again(self):
         email = self._queue(version="gone", status="failed")
-        with patch("email_queue.versions.random.choice", return_value="short"):
+        with patch("email_queue.email_tests.random.choice", return_value="short"):
             send_queued_email(email)
         email.refresh_from_db()
         self.assertEqual((email.status, email.version), ("sent", "short"))
