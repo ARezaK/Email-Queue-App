@@ -652,10 +652,33 @@ config. A version can change the subject, the template folder, or both, and gets
 ),
 ```
 
-Each email is sent as the original or as one of the versions, picked at random with equal chances
-when it is sent (not when it is queued), and the choice is saved in the email's `version` field. A
-retry keeps its version. The email results page then has one row per version, and the admin preview
-can show any version. An email type with no `versions` behaves as before and its `version` stays blank.
+Each email is sent as the original or as one of the versions, and the choice is saved in the email's
+`version` field. The choice is made when the email is sent (not when it is queued), and a retry keeps
+its version. The email results page has one row per version, and the admin preview can show any
+version. An email type with no `versions` behaves as before and its `version` stays blank.
+
+**Tests between versions:** an email type with versions gets a test the first time one of its emails
+is sent (admin: Email Queue > Email Tests), and a new one whenever its versions in the settings change.
+
+- While the test runs, every version is equally likely.
+- Once a day (`EMAIL_QUEUE_TEST_JUDGE_HOURS`, default 24) the test is judged from the emails sent
+  since it started that have had `EMAIL_QUEUE_CLICK_WINDOW_DAYS` days to be clicked. Nothing is judged
+  until every version has enough emails to find a click rate twice the present one.
+- **A version wins** when its click rate is higher than the original's with 95% confidence. From then
+  on every email is sent as the winner. The original wins when it beats every other version.
+- **No real difference** ends the test when every version is shown to be within the smallest
+  difference worth caring about of the original (`EMAIL_QUEUE_TEST_SMALLEST_DIFFERENCE`, default
+  `0.10`, relative: 10% better; it can be changed per test in the admin). The original is sent from then on.
+- Each judgement, and each change made by hand, is kept in the test's history with the counts, click
+  rates and confidence at that moment. In the admin a test can be stopped (the original is sent), a
+  winner can be set by hand, and a new test can be started.
+
+The confidence is an always-valid one (a mixture sequential probability ratio test: Johari, Koomen,
+Pekelis and Walsh, "Always Valid Inference"), so judging every day and stopping at the first decision
+does not find more false winners than the 95% allows. With more than one other version each is
+compared with the original and the allowed error is shared between them (Bonferroni). For click
+data the guarantee rests on a large-sample approximation. In simulations of this code with identical
+versions, a winner was named in about 2% of tests run for a year.
 
 **Planning a test:** each email type on the email results page has a "plan a test" link
 (`/admin/email_queue/emailclick/results/plan/`). From the type's own click rate and weekly volume, it

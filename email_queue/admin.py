@@ -10,9 +10,10 @@ from django.db.models import Count, Max, Q
 from django.shortcuts import render
 from django.urls import path, reverse
 from django.utils import timezone
-from django.utils.html import format_html
+from django.utils.html import format_html, format_html_join
 
-from .models import EmailClick, EmailReplyEvent, EmailUnsubscribe, QueuedEmail
+from . import email_tests
+from .models import EmailClick, EmailReplyEvent, EmailTest, EmailTestJudgement, EmailUnsubscribe, QueuedEmail
 from .planning import click_window_days, email_history, plan_rows
 from .rendering import render_email
 from .sending import send_queued_email
@@ -349,6 +350,10 @@ class EmailClickAdmin(admin.ModelAdmin):
         changelist_url = reverse(f"{self.admin_site.name}:email_queue_emailclick_changelist")
         sent_emails_url = reverse(f"{self.admin_site.name}:email_queue_queuedemail_changelist")
         plan_url = reverse(f"{self.admin_site.name}:email_queue_emailclick_plan")
+        # the newest test of each email type
+        tests = {}
+        for test in EmailTest.objects.order_by("started_at", "id"):
+            tests[test.email_type] = test
         previous_type = None
         for row in rows:
             email_type, version = row["email_type"], row["version"]
@@ -365,6 +370,13 @@ class EmailClickAdmin(admin.ModelAdmin):
             # the email type is written once, on the first of its rows
             row["first_of_type"] = email_type != previous_type
             row["plan_url"] = f"{plan_url}?email_type={email_type}"
+            test = tests.get(email_type)
+            if test and row["first_of_type"]:
+                row["test"] = test
+                row["test_url"] = reverse(f"{self.admin_site.name}:email_queue_emailtest_change", args=[test.pk])
+                row["test_text"] = test.get_status_display().lower()
+                if test.status == EmailTest.STATUS_WON:
+                    row["test_text"] = f"{test.winner} won"
             previous_type = email_type
 
         context = {
@@ -518,3 +530,134 @@ class EmailReplyEventAdmin(admin.ModelAdmin):
 
     def has_add_permission(self, request):
         return False
+
+
+class EmailTestAdminForm(forms.ModelForm):
+    winner = forms.ChoiceField(
+        required=False,
+        help_text="Pick a version to end the test by hand and send that version to everyone.",
+    )
+
+    class Meta:
+        model = EmailTest
+        fields = ["smallest_difference", "winner"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        versions = list(self.instance.versions or [])
+        self.fields["winner"].choices = [("", "(no winner)")] + [(name, name) for name in versions]
+
+    def clean_smallest_difference(self):
+        value = self.cleaned_data["smallest_difference"]
+        if not 0 < value < 1:
+            raise forms.ValidationError("Enter a number between 0 and 1: 0.1 is 10% better.")
+        return value
+
+
+@admin.register(EmailTest)
+class EmailTestAdmin(admin.ModelAdmin):
+    form = EmailTestAdminForm
+    list_display = ["email_type", "status", "winner", "started_at", "judged_at", "decided_at"]
+    list_filter = ["status", "email_type"]
+    readonly_fields = ["email_type", "versions", "status", "started_at", "judged_at", "decided_at", "history"]
+    fieldsets = (
+        (None, {"fields": ("email_type", "versions", "status", "winner", "smallest_difference")}),
+        ("Dates", {"fields": ("started_at", "judged_at", "decided_at")}),
+        ("History", {"fields": ("history",)}),
+    )
+    actions = ["stop_tests", "start_new_tests"]
+
+    def has_add_permission(self, request):
+        """A test starts by itself when an email type with versions is sent."""
+        return False
+
+    def history(self, obj):
+        """Every time the test was judged or changed, newest first."""
+
+        def percent(value):
+            return "" if value is None else f"{100 * value:.1f}%"
+
+        def versions_text(judgement):
+            return format_html_join(
+                format_html("<br>"),
+                "{}: {} sent, {} clicked ({}){}",
+                (
+                    (
+                        name,
+                        numbers["sent"],
+                        numbers["clicked"],
+                        percent(numbers["rate"]) or "no rate yet",
+                        (
+                            f", {percent(numbers['confidence'])} sure it differs from the original"
+                            if numbers.get("confidence") is not None
+                            else ""
+                        ),
+                    )
+                    for name, numbers in judgement.versions.items()
+                ),
+            )
+
+        rows = format_html_join(
+            "",
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            (
+                (
+                    timezone.localtime(judgement.created_at).strftime("%Y-%m-%d %H:%M"),
+                    judgement.get_kind_display(),
+                    judgement.by or "",
+                    dict(EmailTest.STATUS_CHOICES).get(judgement.outcome, judgement.outcome)
+                    + (f": {judgement.winner}" if judgement.winner else ""),
+                    versions_text(judgement),
+                    judgement.note,
+                )
+                for judgement in obj.judgements.select_related("by")
+            ),
+        )
+        return format_html(
+            "<table><thead><tr><th>When</th><th>What</th><th>By</th><th>Test after it</th>"
+            "<th>Versions</th><th>Why</th></tr></thead><tbody>{}</tbody></table>",
+            rows,
+        )
+
+    def save_model(self, request, obj, form, change):
+        before = EmailTest.objects.get(pk=obj.pk)
+        if obj.winner and obj.winner != before.winner:
+            EmailTest.objects.filter(pk=obj.pk).update(smallest_difference=obj.smallest_difference)
+            email_tests.set_winner(before, obj.winner, by=request.user)
+        elif not obj.winner and before.winner:
+            # taking the winner away sends the original again
+            EmailTest.objects.filter(pk=obj.pk).update(smallest_difference=obj.smallest_difference)
+            email_tests.stop_test(before, by=request.user, note="The winner was taken away.")
+        else:
+            obj.save(update_fields=["smallest_difference"])
+            if obj.smallest_difference != before.smallest_difference:
+                email_tests.log(
+                    obj,
+                    EmailTestJudgement.KIND_CHANGED,
+                    f"Smallest difference changed from {before.smallest_difference} to {obj.smallest_difference}.",
+                    by=request.user,
+                )
+
+    def stop_tests(self, request, queryset):
+        stopped = 0
+        for test in queryset.filter(status=EmailTest.STATUS_RUNNING):
+            email_tests.stop_test(test, by=request.user)
+            stopped += 1
+        self.message_user(request, f"Stopped {stopped} test(s). The original is sent from now on.")
+
+    stop_tests.short_description = "Stop the test and send only the original"
+
+    def start_new_tests(self, request, queryset):
+        started = 0
+        for email_type in sorted(set(queryset.values_list("email_type", flat=True))):
+            if not has_versions(email_type):
+                self.message_user(request, f"{email_type} has no other versions in the settings.", level="warning")
+                continue
+            newest = email_tests.current_test(email_type)
+            if newest.status == EmailTest.STATUS_RUNNING:
+                email_tests.stop_test(newest, by=request.user, note="A new test was started.")
+            email_tests.start_test(email_type, by=request.user)
+            started += 1
+        self.message_user(request, f"Started {started} new test(s).")
+
+    start_new_tests.short_description = "Start a new test of this email type"
