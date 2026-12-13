@@ -6,6 +6,7 @@ from django.db import models, transaction
 from django.utils import timezone
 
 from email_queue.models import QueuedEmail
+from email_queue.email_tests import held_email_types
 from email_queue.sending import send_queued_email
 
 logger = logging.getLogger(__name__)
@@ -62,10 +63,14 @@ class Command(BaseCommand):
             # Must execute within a transaction for row locking to work.
             # Note: Cannot use select_related() with select_for_update() on nullable foreign keys
             # due to PostgreSQL limitation with outer joins.
+            # Emails of a one-off send whose test is not decided yet stay in the queue.
+            held_types = held_email_types()
+
             with transaction.atomic():
                 emails_to_send = list(
                     QueuedEmail.objects.select_for_update(skip_locked=True)
                     .filter(scheduled_for__lte=now)
+                    .exclude(email_type__in=held_types)
                     .filter(
                         models.Q(status="queued")
                         | models.Q(

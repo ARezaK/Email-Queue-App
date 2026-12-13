@@ -673,6 +673,15 @@ is sent (admin: Email Queue > Email Tests), and a new one whenever its versions 
   rates and confidence at that moment. In the admin a test can be stopped (the original is sent), a
   winner can be set by hand, and a new test can be started.
 
+**One-off sends:** for a send with a known size, start the test from the plan page before the send
+goes out (type in the size of the send and press "Start the test" on a row), or in code with
+`email_tests.start_test(email_type, test_portion=n)`. Each version then gets exactly its test portion,
+the rest of the send is held in the queue, and once the test emails have had their days to be clicked
+the test is judged once with an ordinary test of two click rates. The rest of the send goes out as
+the winner, or as the original when no version beat it. Held emails are moved later by as long as the
+hold lasted, so the send keeps the spacing it was queued with. Stopping the test or setting a winner
+by hand also releases them.
+
 The confidence is an always-valid one (a mixture sequential probability ratio test: Johari, Koomen,
 Pekelis and Walsh, "Always Valid Inference"), so judging every day and stopping at the first decision
 does not find more false winners than the 95% allows. With more than one other version each is
