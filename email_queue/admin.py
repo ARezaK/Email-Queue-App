@@ -1,3 +1,4 @@
+import math
 from datetime import timedelta
 
 from django import forms
@@ -12,6 +13,7 @@ from django.utils import timezone
 from django.utils.html import format_html
 
 from .models import EmailClick, EmailReplyEvent, EmailUnsubscribe, QueuedEmail
+from .planning import click_window_days, email_history, plan_rows
 from .rendering import render_email
 from .sending import send_queued_email
 from .types import ORIGINAL_VERSION
@@ -316,6 +318,11 @@ class EmailClickAdmin(admin.ModelAdmin):
                 self.admin_site.admin_view(self.results_view),
                 name="email_queue_emailclick_results",
             ),
+            path(
+                "results/plan/",
+                self.admin_site.admin_view(self.plan_view),
+                name="email_queue_emailclick_plan",
+            ),
         ]
         return custom_urls + super().get_urls()
 
@@ -341,6 +348,7 @@ class EmailClickAdmin(admin.ModelAdmin):
         rows = email_results(since)
         changelist_url = reverse(f"{self.admin_site.name}:email_queue_emailclick_changelist")
         sent_emails_url = reverse(f"{self.admin_site.name}:email_queue_queuedemail_changelist")
+        plan_url = reverse(f"{self.admin_site.name}:email_queue_emailclick_plan")
         previous_type = None
         for row in rows:
             email_type, version = row["email_type"], row["version"]
@@ -356,6 +364,7 @@ class EmailClickAdmin(admin.ModelAdmin):
                     row["version_label"] = f"{version} (no longer in settings)"
             # the email type is written once, on the first of its rows
             row["first_of_type"] = email_type != previous_type
+            row["plan_url"] = f"{plan_url}?email_type={email_type}"
             previous_type = email_type
 
         context = {
@@ -370,6 +379,71 @@ class EmailClickAdmin(admin.ModelAdmin):
             "changelist_url": changelist_url,
         }
         return render(request, "admin/email_queue/results.html", context)
+
+    def plan_view(self, request):
+        """How many emails, and how long, a test of an email type's versions needs."""
+        if not self.has_view_permission(request):
+            raise PermissionDenied
+
+        def number(name, lowest, highest, whole=False):
+            """A number from the address, or None when it is missing or out of range."""
+            try:
+                value = float(request.GET.get(name, ""))
+            except ValueError:
+                return None
+            if not lowest <= value <= highest:
+                return None
+            return int(value) if whole else value
+
+        email_types = sorted(getattr(settings, "EMAIL_QUEUE_TYPES", {}))
+        email_type = request.GET.get("email_type", "")
+        if email_type not in email_types:
+            email_type = ""
+        history = email_history(email_type) if email_type else None
+
+        # What was typed in wins; otherwise the email type's own history fills the form.
+        rate_percent = number("rate", 0.01, 99)
+        if rate_percent is None and history and history["click_rate"]:
+            rate_percent = round(100 * history["click_rate"], 1)
+        per_week = number("per_week", 0.01, 10**9)
+        if per_week is None and history and history["per_week"]:
+            per_week = round(history["per_week"], 1)
+        versions = number("versions", 2, 10, whole=True)
+        if versions is None:
+            versions = max(len(version_names(email_type)), 2) if email_type else 2
+        total = number("total", 1, 10**9, whole=True)
+
+        def text(value):
+            """A count with thousands separators, rounded up to a whole number."""
+            return f"{math.ceil(value):,}"
+
+        rows = plan_rows(rate_percent / 100, versions, per_week, total) if rate_percent else []
+        for row in rows:
+            for key in ["per_version", "in_all", "weeks", "left_for_winner"]:
+                row[f"{key}_text"] = text(row[key]) if row[key] is not None else ""
+        if history:
+            history["sent_text"] = text(history["sent"])
+            history["clicked_text"] = text(history["clicked"])
+            history["per_week_text"] = text(history["per_week"]) if history["per_week"] else ""
+
+        context = {
+            **self.admin_site.each_context(request),
+            "title": "Plan an email test",
+            "opts": self.model._meta,
+            "email_types": email_types,
+            "email_type": email_type,
+            "history": history,
+            "rate_percent": rate_percent,
+            "per_week": per_week,
+            "versions": versions,
+            "total": total,
+            "per_week_text": text(per_week) if per_week else "",
+            "rows": rows,
+            "click_window_days": click_window_days(),
+            "changelist_url": reverse(f"{self.admin_site.name}:email_queue_emailclick_changelist"),
+            "results_url": reverse(f"{self.admin_site.name}:email_queue_emailclick_results"),
+        }
+        return render(request, "admin/email_queue/plan.html", context)
 
 
 class EmailUnsubscribeAdminForm(forms.ModelForm):

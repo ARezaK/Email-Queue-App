@@ -1,0 +1,99 @@
+{% extends "admin/base_site.html" %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+    <a href="{% url 'admin:index' %}">Home</a>
+    &rsaquo; <a href="{{ changelist_url }}">{{ opts.verbose_name_plural|capfirst }}</a>
+    &rsaquo; <a href="{{ results_url }}">Email results</a>
+    &rsaquo; Plan an email test
+</div>
+{% endblock %}
+
+{% block content %}
+<p>
+    How many emails a test of two or more versions needs, and how long that takes.
+    The smaller the difference you want to find, the more emails it takes.
+</p>
+
+<form method="get" id="plan-form">
+    <p>
+        <label for="plan-email-type">Email type</label><br>
+        <select name="email_type" id="plan-email-type">
+            <option value="">(none: type the numbers in below)</option>
+            {% for name in email_types %}
+            <option value="{{ name }}"{% if name == email_type %} selected{% endif %}>{{ name }}</option>
+            {% endfor %}
+        </select>
+    </p>
+    {% if history %}
+    <p id="plan-history">
+        {% if history.click_rate is not None %}
+            In the last 180 days {{ history.sent_text }} of these were sent and {{ history.clicked_text }} were clicked.
+        {% else %}
+            Only {{ history.sent }} of these were sent in the last 180 days, which is too few to take a click rate from. Type one in.
+        {% endif %}
+        {% if history.per_week %}About {{ history.per_week_text }} a week went out over the last 8 weeks.{% else %}None went out in the last 8 weeks.{% endif %}
+        Clear a box below to go back to these numbers.
+    </p>
+    {% endif %}
+    <p>
+        <label for="plan-rate">Click rate now, in %</label><br>
+        <input type="number" name="rate" id="plan-rate" step="any" min="0.01" max="99" value="{{ rate_percent|default_if_none:'' }}">
+    </p>
+    <p>
+        <label for="plan-versions">Versions, counting the original</label><br>
+        <input type="number" name="versions" id="plan-versions" min="2" max="10" value="{{ versions }}">
+    </p>
+    <p>
+        <label for="plan-per-week">Emails sent a week, for an email that keeps being sent</label><br>
+        <input type="number" name="per_week" id="plan-per-week" step="any" min="0.01" value="{{ per_week|default_if_none:'' }}">
+    </p>
+    <p>
+        <label for="plan-total">Size of the send, for a one-off send</label><br>
+        <input type="number" name="total" id="plan-total" min="1" value="{{ total|default_if_none:'' }}">
+    </p>
+    <p><input type="submit" value="Work it out"></p>
+</form>
+
+{% if rows %}
+<table id="email-plan">
+    <thead>
+        <tr>
+            <th>Difference to find</th>
+            <th>Click rates</th>
+            <th style="text-align: right;">Emails per version</th>
+            <th style="text-align: right;">Emails in all</th>
+            {% if per_week %}<th style="text-align: right;">Weeks at {{ per_week_text }} a week</th>{% endif %}
+            {% if total %}<th style="text-align: right;">Left to send with the winner</th>{% endif %}
+        </tr>
+    </thead>
+    <tbody>
+        {% for row in rows %}
+        <tr>
+            <td>{{ row.percent }}% better</td>
+            <td>{{ row.from_rate|floatformat:1 }}% against {{ row.to_rate|floatformat:1 }}%</td>
+            {% if row.per_version %}
+            <td style="text-align: right;">{{ row.per_version_text }}</td>
+            <td style="text-align: right;">{{ row.in_all_text }}</td>
+            {% if per_week %}<td style="text-align: right;">{{ row.weeks_text }}</td>{% endif %}
+            {% if total %}<td style="text-align: right;">{% if row.fits_in_total %}{{ row.left_for_winner_text }}{% else %}the send is too small{% endif %}</td>{% endif %}
+            {% else %}
+            <td colspan="4">a click rate cannot go that high</td>
+            {% endif %}
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% elif not history or history.click_rate is not None %}
+<p>Pick an email type or type in a click rate to see the numbers.</p>
+{% endif %}
+
+<h2 style="margin-top: 30px;">How to read this</h2>
+<ul>
+    <li><strong>Difference to find</strong> is relative: 20% better than a 5% click rate is 6%.</li>
+    <li>The numbers are estimates for 95% confidence and an 80% chance of finding a difference that is really there. A bigger difference than the one in a row is found sooner.</li>
+    <li>Weeks count sending only. Add {{ click_window_days }} days at the end, because an email is given that long to be clicked before it counts.</li>
+    <li>More versions share the same emails, and every version is compared with every other, so each added version makes the test longer.</li>
+    <li>For a one-off send, the emails in all are the test portion. The rest go out with the winner.</li>
+</ul>
+{% endblock %}

@@ -657,6 +657,13 @@ when it is sent (not when it is queued), and the choice is saved in the email's 
 retry keeps its version. The email results page then has one row per version, and the admin preview
 can show any version. An email type with no `versions` behaves as before and its `version` stays blank.
 
+**Planning a test:** each email type on the email results page has a "plan a test" link
+(`/admin/email_queue/emailclick/results/plan/`). From the type's own click rate and weekly volume, it
+shows how many emails each version needs to find a difference of 10%, 20%, 30%, 50% or 100% in click
+rate, and how many weeks that takes. For a one-off send, type in its size to see how large the test
+portion is and how many are left to send with the winner. Every number can be typed over. An email
+is given `EMAIL_QUEUE_CLICK_WINDOW_DAYS` days (default 3) to be clicked before it counts.
+
 **Email results page:** `/admin/email_queue/emailclick/results/`, also linked as "Email results" at the
 top of the Email Clicks list. For each email type it shows how many were sent, how many of those
 were clicked at least once, the click rate, the total clicks and when the last one was sent. Pick the
