@@ -7,7 +7,8 @@ from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
 from django.db.models import Count, Max, Q
-from django.shortcuts import render
+from django.contrib import messages
+from django.shortcuts import redirect, render
 from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.html import format_html, format_html_join
@@ -452,6 +453,15 @@ class EmailClickAdmin(admin.ModelAdmin):
             "per_week_text": text(per_week) if per_week else "",
             "rows": rows,
             "click_window_days": click_window_days(),
+            # a one-off test can be started from a row when the numbers are for this email type's own versions
+            "can_start": bool(
+                email_type
+                and total
+                and has_versions(email_type)
+                and versions == len(version_names(email_type))
+                and request.user.has_perm("email_queue.change_emailtest")
+            ),
+            "start_url": reverse(f"{self.admin_site.name}:email_queue_emailtest_start"),
             "changelist_url": reverse(f"{self.admin_site.name}:email_queue_emailclick_changelist"),
             "results_url": reverse(f"{self.admin_site.name}:email_queue_emailclick_results"),
         }
@@ -540,7 +550,7 @@ class EmailTestAdminForm(forms.ModelForm):
 
     class Meta:
         model = EmailTest
-        fields = ["smallest_difference", "winner"]
+        fields = ["smallest_difference", "test_portion", "winner"]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -557,12 +567,21 @@ class EmailTestAdminForm(forms.ModelForm):
 @admin.register(EmailTest)
 class EmailTestAdmin(admin.ModelAdmin):
     form = EmailTestAdminForm
-    list_display = ["email_type", "status", "winner", "started_at", "judged_at", "decided_at"]
+    list_display = ["email_type", "status", "winner", "test_portion", "started_at", "judged_at", "decided_at"]
     list_filter = ["status", "email_type"]
-    readonly_fields = ["email_type", "versions", "status", "started_at", "judged_at", "decided_at", "history"]
+    readonly_fields = [
+        "email_type",
+        "versions",
+        "status",
+        "started_at",
+        "judged_at",
+        "decided_at",
+        "held_since",
+        "history",
+    ]
     fieldsets = (
-        (None, {"fields": ("email_type", "versions", "status", "winner", "smallest_difference")}),
-        ("Dates", {"fields": ("started_at", "judged_at", "decided_at")}),
+        (None, {"fields": ("email_type", "versions", "status", "winner", "smallest_difference", "test_portion")}),
+        ("Dates", {"fields": ("started_at", "judged_at", "held_since", "decided_at")}),
         ("History", {"fields": ("history",)}),
     )
     actions = ["stop_tests", "start_new_tests"]
@@ -570,6 +589,42 @@ class EmailTestAdmin(admin.ModelAdmin):
     def has_add_permission(self, request):
         """A test starts by itself when an email type with versions is sent."""
         return False
+
+    def get_urls(self):
+        custom_urls = [
+            path(
+                "start/",
+                self.admin_site.admin_view(self.start_view),
+                name="email_queue_emailtest_start",
+            ),
+        ]
+        return custom_urls + super().get_urls()
+
+    def start_view(self, request):
+        """Start a test with a test portion, for a one-off send. Posted from the plan page."""
+        if request.method != "POST" or not self.has_change_permission(request):
+            raise PermissionDenied
+        email_type = request.POST.get("email_type", "")
+        try:
+            test_portion = int(request.POST.get("test_portion", ""))
+        except ValueError:
+            test_portion = 0
+        if not has_versions(email_type) or test_portion < 1:
+            messages.error(request, "Pick an email type that has versions and a test portion of at least 1.")
+            return redirect(reverse(f"{self.admin_site.name}:email_queue_emailclick_plan"))
+
+        newest = email_tests.current_test(email_type)
+        if newest and newest.status == EmailTest.STATUS_RUNNING:
+            email_tests.stop_test(newest, by=request.user, note="A new test was started.")
+        test = email_tests.start_test(
+            email_type, by=request.user, note="Started from the plan page for a one-off send.", test_portion=test_portion
+        )
+        messages.success(
+            request,
+            f"Started. Each version of {email_type} gets {test_portion:,} emails, then the rest of the send "
+            "is held until the test is decided.",
+        )
+        return redirect(reverse(f"{self.admin_site.name}:email_queue_emailtest_change", args=[test.pk]))
 
     def history(self, obj):
         """Every time the test was judged or changed, newest first."""
@@ -622,19 +677,30 @@ class EmailTestAdmin(admin.ModelAdmin):
     def save_model(self, request, obj, form, change):
         before = EmailTest.objects.get(pk=obj.pk)
         if obj.winner and obj.winner != before.winner:
-            EmailTest.objects.filter(pk=obj.pk).update(smallest_difference=obj.smallest_difference)
+            EmailTest.objects.filter(pk=obj.pk).update(
+                smallest_difference=obj.smallest_difference, test_portion=obj.test_portion
+            )
             email_tests.set_winner(before, obj.winner, by=request.user)
         elif not obj.winner and before.winner:
             # taking the winner away sends the original again
-            EmailTest.objects.filter(pk=obj.pk).update(smallest_difference=obj.smallest_difference)
+            EmailTest.objects.filter(pk=obj.pk).update(
+                smallest_difference=obj.smallest_difference, test_portion=obj.test_portion
+            )
             email_tests.stop_test(before, by=request.user, note="The winner was taken away.")
         else:
-            obj.save(update_fields=["smallest_difference"])
+            obj.save(update_fields=["smallest_difference", "test_portion"])
             if obj.smallest_difference != before.smallest_difference:
                 email_tests.log(
                     obj,
                     EmailTestJudgement.KIND_CHANGED,
                     f"Smallest difference changed from {before.smallest_difference} to {obj.smallest_difference}.",
+                    by=request.user,
+                )
+            if obj.test_portion != before.test_portion:
+                email_tests.log(
+                    obj,
+                    EmailTestJudgement.KIND_CHANGED,
+                    f"Test portion changed from {before.test_portion or 'none'} to {obj.test_portion or 'none'}.",
                     by=request.user,
                 )
 

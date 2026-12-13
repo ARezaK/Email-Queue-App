@@ -210,6 +210,17 @@ class EmailTest(models.Model):
         help_text="The smallest difference in click rate worth caring about, relative: 0.1 is 10% better. "
         "The test ends as 'no real difference' once every version is shown to be closer than this to the original.",
     )
+    # For a one-off send: how many emails each version gets in the test. Once every version has
+    # that many, the rest of the send is held until the test is decided. Empty for an email that
+    # keeps being sent, where the test just runs until it is decided.
+    test_portion = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="For a one-off send: the emails each version gets in the test. The rest of the send is held "
+        "until the test is decided, then goes out as the winner. Leave empty for an email that keeps being sent.",
+    )
+    # When the rest of the send started being held.
+    held_since = models.DateTimeField(null=True, blank=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_RUNNING, db_index=True)
     winner = models.CharField(max_length=50, blank=True, default="")
     started_at = models.DateTimeField(default=timezone.now)
@@ -234,12 +245,16 @@ class EmailTestJudgement(models.Model):
     KIND_STOPPED = "stopped"
     KIND_WINNER_SET = "winner_set"
     KIND_CHANGED = "changed"
+    KIND_HELD = "held"
+    KIND_RELEASED = "released"
     KIND_CHOICES = [
         (KIND_STARTED, "Started"),
         (KIND_JUDGED, "Judged"),
         (KIND_STOPPED, "Stopped"),
         (KIND_WINNER_SET, "Winner set by hand"),
         (KIND_CHANGED, "Changed"),
+        (KIND_HELD, "Rest of the send held"),
+        (KIND_RELEASED, "Rest of the send released"),
     ]
 
     test = models.ForeignKey(EmailTest, on_delete=models.CASCADE, related_name="judgements")

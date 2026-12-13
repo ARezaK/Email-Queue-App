@@ -5,6 +5,7 @@ from django.contrib.auth.models import User
 from django.core.mail import EmailMultiAlternatives
 from django.utils import timezone
 
+from . import email_tests
 from .reply_stop import (
     build_reply_stop_message_id,
     generate_reply_stop_token,
@@ -36,6 +37,14 @@ def send_queued_email(queued_email) -> bool:
     Returns:
         True if sent successfully, False otherwise
     """
+    # The rest of a one-off send waits in the queue while its test portion is being judged.
+    if email_tests.holding(queued_email.email_type):
+        if queued_email.status == "sending":
+            queued_email.status = "queued"
+            queued_email.save(update_fields=["status"])
+        logger.info(f"Held email {queued_email.id} ({queued_email.email_type}): its test is not decided yet")
+        return False
+
     # Update status to 'sending' to prevent concurrent processing
     queued_email.status = "sending"
     queued_email.attempt_count += 1

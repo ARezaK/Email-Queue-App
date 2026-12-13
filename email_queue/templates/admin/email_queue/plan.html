@@ -65,6 +65,7 @@
             <th style="text-align: right;">Emails in all</th>
             {% if per_week %}<th style="text-align: right;">Weeks at {{ per_week_text }} a week</th>{% endif %}
             {% if total %}<th style="text-align: right;">Left to send with the winner</th>{% endif %}
+            {% if can_start %}<th></th>{% endif %}
         </tr>
     </thead>
     <tbody>
@@ -77,8 +78,20 @@
             <td style="text-align: right;">{{ row.in_all_text }}</td>
             {% if per_week %}<td style="text-align: right;">{{ row.weeks_text }}</td>{% endif %}
             {% if total %}<td style="text-align: right;">{% if row.fits_in_total %}{{ row.left_for_winner_text }}{% else %}the send is too small{% endif %}</td>{% endif %}
+            {% if can_start %}
+            <td>
+                {% if row.fits_in_total %}
+                <form method="post" action="{{ start_url }}">
+                    {% csrf_token %}
+                    <input type="hidden" name="email_type" value="{{ email_type }}">
+                    <input type="hidden" name="test_portion" value="{{ row.per_version }}">
+                    <input type="submit" value="Start the test with {{ row.per_version_text }} per version">
+                </form>
+                {% endif %}
+            </td>
+            {% endif %}
             {% else %}
-            <td colspan="4">a click rate cannot go that high</td>
+            <td colspan="5">a click rate cannot go that high</td>
             {% endif %}
         </tr>
         {% endfor %}
@@ -94,6 +107,6 @@
     <li>The numbers are estimates for 95% confidence and an 80% chance of finding a difference that is really there. A bigger difference than the one in a row is found sooner.</li>
     <li>Weeks count sending only. Add {{ click_window_days }} days at the end, because an email is given that long to be clicked before it counts.</li>
     <li>More versions share the same emails, and every version is compared with every other, so each added version makes the test longer.</li>
-    <li>For a one-off send, the emails in all are the test portion. The rest go out with the winner.</li>
+    <li>For a one-off send, the emails in all are the test portion. Start the test from a row before the send goes out: each version gets its test emails, the rest of the send is held until they have had {{ click_window_days }} days to be clicked, and then the rest go out as the winner. If no version beats the original, the rest go out as the original.</li>
 </ul>
 {% endblock %}
