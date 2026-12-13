@@ -1,6 +1,4 @@
 """Which version of an email type an email is sent as."""
-import random
-
 from django.conf import settings
 
 from .types import ORIGINAL_VERSION
@@ -22,10 +20,13 @@ def pick_version(email_type: str) -> str:
     """
     The version the next email of this type is sent as.
 
-    Every version is equally likely. An email type with no other versions gives "" so its emails
-    are not marked as part of a comparison.
+    The email type's test decides: every version is equally likely while it runs, and after it the
+    winner, or the original, is sent to everyone (see email_tests). An email type with no other
+    versions gives "" so its emails are not marked as part of a test.
     """
     names = version_names(email_type)
     if len(names) == 1:
         return ""
-    return random.choice(names)
+    from .email_tests import version_for_next_email
+
+    return version_for_next_email(email_type, names)

@@ -180,3 +180,84 @@ class EmailReplyEvent(models.Model):
 
     def __str__(self):
         return f"{self.message_id} ({self.action})"
+
+
+class EmailTest(models.Model):
+    """
+    A test between the versions of an email type.
+
+    The newest test of an email type decides which version its emails are sent as: every version
+    equally while it runs, the winner once it is won, and the original when it ended with no real
+    difference or was stopped.
+    """
+
+    STATUS_RUNNING = "running"
+    STATUS_WON = "won"
+    STATUS_NO_DIFFERENCE = "no_difference"
+    STATUS_STOPPED = "stopped"
+    STATUS_CHOICES = [
+        (STATUS_RUNNING, "Running"),
+        (STATUS_WON, "Won"),
+        (STATUS_NO_DIFFERENCE, "No real difference"),
+        (STATUS_STOPPED, "Stopped"),
+    ]
+
+    email_type = models.CharField(max_length=50, db_index=True)
+    # The versions in the test, the original first, as they were in the settings when it started.
+    versions = models.JSONField(default=list)
+    smallest_difference = models.FloatField(
+        default=0.10,
+        help_text="The smallest difference in click rate worth caring about, relative: 0.1 is 10% better. "
+        "The test ends as 'no real difference' once every version is shown to be closer than this to the original.",
+    )
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_RUNNING, db_index=True)
+    winner = models.CharField(max_length=50, blank=True, default="")
+    started_at = models.DateTimeField(default=timezone.now)
+    judged_at = models.DateTimeField(null=True, blank=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "email_queue_email_test"
+        verbose_name = "Email Test"
+        verbose_name_plural = "Email Tests"
+        ordering = ["-started_at"]
+
+    def __str__(self):
+        return f"{self.email_type} test started {self.started_at:%Y-%m-%d} ({self.status})"
+
+
+class EmailTestJudgement(models.Model):
+    """A line in a test's history: each time it was judged, and each time it was changed by hand."""
+
+    KIND_STARTED = "started"
+    KIND_JUDGED = "judged"
+    KIND_STOPPED = "stopped"
+    KIND_WINNER_SET = "winner_set"
+    KIND_CHANGED = "changed"
+    KIND_CHOICES = [
+        (KIND_STARTED, "Started"),
+        (KIND_JUDGED, "Judged"),
+        (KIND_STOPPED, "Stopped"),
+        (KIND_WINNER_SET, "Winner set by hand"),
+        (KIND_CHANGED, "Changed"),
+    ]
+
+    test = models.ForeignKey(EmailTest, on_delete=models.CASCADE, related_name="judgements")
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    kind = models.CharField(max_length=20, choices=KIND_CHOICES)
+    # The test's status and winner after this line.
+    outcome = models.CharField(max_length=20)
+    winner = models.CharField(max_length=50, blank=True, default="")
+    # For a judgement: {version: {sent, clicked, rate, confidence, within}}.
+    versions = models.JSONField(default=dict)
+    note = models.TextField(blank=True)
+    by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+
+    class Meta:
+        db_table = "email_queue_email_test_judgement"
+        verbose_name = "Email Test Judgement"
+        verbose_name_plural = "Email Test Judgements"
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self):
+        return f"{self.test.email_type}: {self.kind} at {self.created_at:%Y-%m-%d %H:%M}"
