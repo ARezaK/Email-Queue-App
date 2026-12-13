@@ -6,6 +6,8 @@ from django.conf import settings
 from django.template import Context, Template, TemplateDoesNotExist
 from django.template.loader import get_template
 
+from .types import ORIGINAL_VERSION
+
 logger = logging.getLogger(__name__)
 
 
@@ -73,7 +75,7 @@ def add_utm_parameters_to_html(html: str, email_id: int) -> str:
     return modified_html
 
 
-def render_email(email_type: str, context: dict, email_id: int | None = None) -> dict:
+def render_email(email_type: str, context: dict, email_id: int | None = None, version: str = "") -> dict:
     """
     Render email templates for given type and context.
 
@@ -81,6 +83,8 @@ def render_email(email_type: str, context: dict, email_id: int | None = None) ->
         email_type: Email type identifier (must exist in settings.EMAIL_QUEUE_TYPES)
         context: Template context dictionary
         email_id: Optional QueuedEmail ID for UTM tracking (if provided, adds UTM params to HTML links)
+        version: Which version of the email type to render: "" or "original" for the type's own
+            subject and templates, or a name from the type's `versions`
 
     Returns:
         Dictionary with:
@@ -89,7 +93,7 @@ def render_email(email_type: str, context: dict, email_id: int | None = None) ->
             - html_body: Rendered HTML body (str | None) with UTM parameters if email_id provided
 
     Raises:
-        ValueError: If email_type is unknown
+        ValueError: If email_type or version is unknown
         TemplateDoesNotExist: If required text template doesn't exist
     """
     email_types = getattr(settings, "EMAIL_QUEUE_TYPES", {})
@@ -99,19 +103,27 @@ def render_email(email_type: str, context: dict, email_id: int | None = None) ->
 
     config = email_types[email_type]
 
+    version_subject = None
+    template_folder = email_type
+    if version and version != ORIGINAL_VERSION:
+        if version not in config.versions:
+            raise ValueError(f"Unknown version '{version}' of email_type {email_type}")
+        version_subject = config.versions[version].subject
+        template_folder = config.versions[version].template or email_type
+
     # Render subject (it's a string template, not a file)
-    subject_source = context.get("subject_override") or config.subject
+    subject_source = context.get("subject_override") or version_subject or config.subject
     subject_template = Template(subject_source)
     subject = subject_template.render(Context(context)).strip().replace("\n", " ")
 
     # Render text body (required)
-    text_template_path = f"email_queue/{email_type}/body.txt"
+    text_template_path = f"email_queue/{template_folder}/body.txt"
     text_template = get_template(text_template_path)
     text_body = text_template.render(context)
 
     # Render HTML body (optional)
     html_body = None
-    html_template_path = f"email_queue/{email_type}/body.html"
+    html_template_path = f"email_queue/{template_folder}/body.html"
     try:
         html_template = get_template(html_template_path)
         html_body = html_template.render(context)

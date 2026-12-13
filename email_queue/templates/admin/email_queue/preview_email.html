@@ -8,6 +8,13 @@
     <strong>To:</strong> {{ queued_email.to_email }}<br>
     <strong>Status:</strong> {{ queued_email.status }}<br>
     <strong>Scheduled:</strong> {{ queued_email.scheduled_for }}<br>
+    {% if versions %}
+    <strong>Version:</strong>
+    {% for name in versions %}
+        {% if name == version %}<strong>{{ name }}</strong>{% else %}<a href="?version={{ name }}">{{ name }}</a>{% endif %}{% if not forloop.last %} | {% endif %}
+    {% endfor %}
+    {% if queued_email.version %}(sent as {{ queued_email.version }}){% else %}(not sent yet, so no version is chosen){% endif %}<br>
+    {% endif %}
     {% if queued_email.batch_id %}
     <strong>Batch ID:</strong> {{ queued_email.batch_id }}<br>
     {% endif %}
