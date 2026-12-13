@@ -1,1 +1,2 @@
 recursive-include email_queue/templates *.html *.txt
+recursive-include email_queue/tests/templates *.html *.txt

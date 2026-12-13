@@ -11,6 +11,7 @@
 {% block content %}
 <p>
     For each email type: how many were sent, and how many of those had a link followed to the site.
+    An email type with more than one version has a row for each.
 </p>
 
 <p>
@@ -25,6 +26,7 @@
     <thead>
         <tr>
             <th>Email type</th>
+            <th>Version</th>
             <th style="text-align: right;">Sent</th>
             <th style="text-align: right;">Clicked</th>
             <th style="text-align: right;">Click rate</th>
@@ -35,8 +37,9 @@
     <tbody>
         {% for row in rows %}
         <tr>
-            <td><a href="{{ row.sent_url }}">{{ row.email_type }}</a></td>
-            <td style="text-align: right;">{{ row.sent }}</td>
+            <td>{% if row.first_of_type %}{{ row.email_type }}{% endif %}</td>
+            <td>{{ row.version_label }}</td>
+            <td style="text-align: right;"><a href="{{ row.sent_url }}">{{ row.sent }}</a></td>
             <td style="text-align: right;">{{ row.clicked }}</td>
             <td style="text-align: right;">{{ row.click_rate|floatformat:1 }}%</td>
             <td style="text-align: right;"><a href="{{ row.clicks_url }}">{{ row.clicks }}</a></td>
@@ -47,6 +50,7 @@
     <tfoot>
         <tr>
             <th>All types</th>
+            <th></th>
             <th style="text-align: right;">{{ total_sent }}</th>
             <th style="text-align: right;">{{ total_clicked }}</th>
             <th colspan="3"></th>
@@ -60,6 +64,7 @@
 <h2 style="margin-top: 30px;">How to read this</h2>
 <ul>
     <li><strong>Clicked</strong> is the number of sent emails with at least one click. <strong>Total clicks</strong> counts every click, so one person clicking three times adds three.</li>
+    <li>An email type gets versions from <code>versions</code> in its settings. Each email is sent as one of them, picked at random with equal chances when it is sent.</li>
     <li>The period is when the email was sent. Clicks count whenever they happened.</li>
     <li>Only links in the HTML version are tracked. A click from the plain text version is not counted.</li>
     <li>Some mail providers and security scanners open every link before the person sees the email. Those are counted as clicks, so the real rate can be lower.</li>

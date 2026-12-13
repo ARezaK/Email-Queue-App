@@ -24,6 +24,9 @@ class QueuedEmail(models.Model):
     # Email details
     email_type = models.CharField(max_length=50, db_index=True)
     context = models.JSONField(default=dict)
+    # Which version of the email type this was sent as: "original" or a name from the type's
+    # `versions`. Set when the email is sent. Blank when the type had no other versions.
+    version = models.CharField(max_length=50, blank=True, default="")
 
     # Scheduling
     scheduled_for = models.DateTimeField(default=timezone.now, db_index=True)

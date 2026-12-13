@@ -18,6 +18,7 @@ from .unsubscribe import (
     should_include_unsubscribe_footer,
     skip_text_for,
 )
+from .versions import pick_version, version_names
 
 logger = logging.getLogger(__name__)
 
@@ -101,8 +102,19 @@ def send_queued_email(queued_email) -> bool:
             # (emails can be sent to non-users like admins)
             pass
 
+        # Pick the version now, not when the email was queued, so an email queued long ago is sent
+        # as whichever version is in use today. A retry keeps the version of the first attempt,
+        # unless that version has since been removed from the settings.
+        if queued_email.version not in version_names(queued_email.email_type):
+            version = pick_version(queued_email.email_type)
+            if version != queued_email.version:
+                queued_email.version = version
+                queued_email.save(update_fields=["version"])
+
         # Render email with UTM tracking
-        rendered = render_email(queued_email.email_type, queued_email.context, email_id=queued_email.id)
+        rendered = render_email(
+            queued_email.email_type, queued_email.context, email_id=queued_email.id, version=queued_email.version
+        )
         if include_unsubscribe_footer:
             rendered["text_body"], rendered["html_body"] = add_unsubscribe_footer(
                 rendered["text_body"],

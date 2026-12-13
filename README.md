@@ -639,6 +639,24 @@ def create_subscription(request):
 - See which emails drive the most traffic
 - Analyze click patterns
 
+**Versions of an email:** to compare two or more versions of an email type, list the others in its
+config. A version can change the subject, the template folder, or both, and gets the same context:
+
+```python
+"welcome": EmailTypeConfig(
+    subject="Welcome to the site",
+    versions={
+        "short_subject": EmailVersion(subject="Welcome"),
+        "short_body": EmailVersion(template="welcome_short"),  # email_queue/welcome_short/body.txt
+    },
+),
+```
+
+Each email is sent as the original or as one of the versions, picked at random with equal chances
+when it is sent (not when it is queued), and the choice is saved in the email's `version` field. A
+retry keeps its version. The email results page then has one row per version, and the admin preview
+can show any version. An email type with no `versions` behaves as before and its `version` stays blank.
+
 **Email results page:** `/admin/email_queue/emailclick/results/`, also linked as "Email results" at the
 top of the Email Clicks list. For each email type it shows how many were sent, how many of those
 were clicked at least once, the click rate, the total clicks and when the last one was sent. Pick the

@@ -14,6 +14,7 @@ from django.utils.html import format_html
 from .models import EmailClick, EmailReplyEvent, EmailUnsubscribe, QueuedEmail
 from .rendering import render_email
 from .sending import send_queued_email
+from .types import ORIGINAL_VERSION
 from .unsubscribe import (
     add_unsubscribe_footer,
     get_email_category,
@@ -21,6 +22,7 @@ from .unsubscribe import (
     normalize_email,
     should_include_unsubscribe_footer,
 )
+from .versions import has_versions, version_names
 
 
 # The periods offered on the results page: (value in the address, label, days back or None for all time).
@@ -36,27 +38,38 @@ RESULTS_DEFAULT_PERIOD = "30"
 
 def email_results(since=None):
     """
-    One row per email type: how many were sent and how many of those were clicked.
+    One row per email type and version: how many were sent and how many of those were clicked.
 
     An email counts as clicked when at least one link in it was followed to the site, however many
-    times. `since` limits the rows to emails sent at or after that moment.
+    times. `since` limits the rows to emails sent at or after that moment. An email type with no
+    other versions has one row, with a blank version.
     """
     sent_emails = QueuedEmail.objects.filter(status="sent")
     if since is not None:
         sent_emails = sent_emails.filter(sent_at__gte=since)
 
     rows = list(
-        sent_emails.values("email_type")
+        sent_emails.values("email_type", "version")
         .annotate(
             sent=Count("id", distinct=True),
             clicked=Count("id", filter=Q(clicks__isnull=False), distinct=True),
             clicks=Count("clicks"),
             last_sent_at=Max("sent_at"),
         )
-        .order_by("-sent", "email_type")
+        .order_by("email_type", "version")
     )
+    sent_by_type = {}
     for row in rows:
         row["click_rate"] = 100 * row["clicked"] / row["sent"]
+        sent_by_type[row["email_type"]] = sent_by_type.get(row["email_type"], 0) + row["sent"]
+
+    # Most sent email type first; within a type the original, then the other versions by name,
+    # then emails sent before the type had versions.
+    def position(row):
+        version_position = {ORIGINAL_VERSION: 0, "": 2}.get(row["version"], 1)
+        return (-sent_by_type[row["email_type"]], row["email_type"], version_position, row["version"])
+
+    rows.sort(key=position)
     return rows
 
 
@@ -73,8 +86,9 @@ class QueuedEmailAdmin(admin.ModelAdmin):
         "sent_at",
         "attempt_count",
         "batch_id",
+        "version",
     ]
-    list_filter = ["status", "email_type", "created_at", "scheduled_for"]
+    list_filter = ["status", "email_type", "version", "created_at", "scheduled_for"]
     search_fields = ["to_email", "user__email", "user__username", "batch_id"]
     autocomplete_fields = ["user"]
     readonly_fields = [
@@ -90,7 +104,7 @@ class QueuedEmailAdmin(admin.ModelAdmin):
     fieldsets = (
         (
             "Email Details",
-            {"fields": ("user", "to_email", "email_type", "context")},
+            {"fields": ("user", "to_email", "email_type", "version", "context")},
         ),
         (
             "Scheduling",
@@ -195,9 +209,18 @@ class QueuedEmailAdmin(admin.ModelAdmin):
         """Custom view to preview rendered email"""
         queued_email = QueuedEmail.objects.get(pk=email_id)
 
+        # Preview any version with ?version=<name>; without it, the version the email was sent as
+        # (the original when it has not been sent yet).
+        versions = version_names(queued_email.email_type)
+        version = request.GET.get("version") or queued_email.version
+        if version not in versions:
+            version = ORIGINAL_VERSION
+
         try:
             # Render with UTM parameters to show what will actually be sent
-            rendered = render_email(queued_email.email_type, queued_email.context, email_id=queued_email.id)
+            rendered = render_email(
+                queued_email.email_type, queued_email.context, email_id=queued_email.id, version=version
+            )
             if should_include_unsubscribe_footer(queued_email.email_type):
                 rendered["text_body"], rendered["html_body"] = add_unsubscribe_footer(
                     rendered["text_body"],
@@ -211,6 +234,8 @@ class QueuedEmailAdmin(admin.ModelAdmin):
                 "subject": rendered["subject"],
                 "text_body": rendered["text_body"],
                 "html_body": rendered["html_body"],
+                "versions": versions if len(versions) > 1 else [],
+                "version": version,
                 "site_header": self.admin_site.site_header,
                 "site_title": self.admin_site.site_title,
             }
@@ -238,7 +263,7 @@ class EmailClickAdmin(admin.ModelAdmin):
         "clicked_at",
         "ip_address",
     ]
-    list_filter = ["clicked_at", "queued_email__email_type"]
+    list_filter = ["clicked_at", "queued_email__email_type", "queued_email__version"]
     search_fields = ["user__email", "user__username", "ip_address", "landing_url"]
     readonly_fields = ["queued_email", "user", "clicked_at", "ip_address", "user_agent", "landing_url"]
     date_hierarchy = "clicked_at"
@@ -316,9 +341,22 @@ class EmailClickAdmin(admin.ModelAdmin):
         rows = email_results(since)
         changelist_url = reverse(f"{self.admin_site.name}:email_queue_emailclick_changelist")
         sent_emails_url = reverse(f"{self.admin_site.name}:email_queue_queuedemail_changelist")
+        previous_type = None
         for row in rows:
-            row["sent_url"] = f"{sent_emails_url}?status__exact=sent&email_type={row['email_type']}"
-            row["clicks_url"] = f"{changelist_url}?queued_email__email_type={row['email_type']}"
+            email_type, version = row["email_type"], row["version"]
+            row["sent_url"] = f"{sent_emails_url}?status__exact=sent&email_type={email_type}"
+            row["clicks_url"] = f"{changelist_url}?queued_email__email_type={email_type}"
+            row["version_label"] = version
+            if has_versions(email_type) or version:
+                row["sent_url"] += f"&version={version}" if version else "&version__exact="
+                row["clicks_url"] += f"&queued_email__version={version}" if version else ""
+                if not version:
+                    row["version_label"] = "(before it had versions)"
+                elif version not in version_names(email_type):
+                    row["version_label"] = f"{version} (no longer in settings)"
+            # the email type is written once, on the first of its rows
+            row["first_of_type"] = email_type != previous_type
+            previous_type = email_type
 
         context = {
             **self.admin_site.each_context(request),
