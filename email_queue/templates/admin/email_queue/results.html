@@ -1,0 +1,68 @@
+{% extends "admin/base_site.html" %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+    <a href="{% url 'admin:index' %}">Home</a>
+    &rsaquo; <a href="{{ changelist_url }}">{{ opts.verbose_name_plural|capfirst }}</a>
+    &rsaquo; Email results
+</div>
+{% endblock %}
+
+{% block content %}
+<p>
+    For each email type: how many were sent, and how many of those had a link followed to the site.
+</p>
+
+<p>
+    Sent:
+    {% for value, label in periods %}
+        {% if value == period %}<strong>{{ label }}</strong>{% else %}<a href="?period={{ value }}">{{ label }}</a>{% endif %}{% if not forloop.last %} | {% endif %}
+    {% endfor %}
+</p>
+
+{% if rows %}
+<table id="email-results">
+    <thead>
+        <tr>
+            <th>Email type</th>
+            <th style="text-align: right;">Sent</th>
+            <th style="text-align: right;">Clicked</th>
+            <th style="text-align: right;">Click rate</th>
+            <th style="text-align: right;">Total clicks</th>
+            <th>Last sent</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for row in rows %}
+        <tr>
+            <td><a href="{{ row.sent_url }}">{{ row.email_type }}</a></td>
+            <td style="text-align: right;">{{ row.sent }}</td>
+            <td style="text-align: right;">{{ row.clicked }}</td>
+            <td style="text-align: right;">{{ row.click_rate|floatformat:1 }}%</td>
+            <td style="text-align: right;">{{ row.clicks }}</td>
+            <td>{{ row.last_sent_at }}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+    <tfoot>
+        <tr>
+            <th>All types</th>
+            <th style="text-align: right;">{{ total_sent }}</th>
+            <th style="text-align: right;">{{ total_clicked }}</th>
+            <th colspan="3"></th>
+        </tr>
+    </tfoot>
+</table>
+{% else %}
+<p>No emails were sent in this period.</p>
+{% endif %}
+
+<h2 style="margin-top: 30px;">How to read this</h2>
+<ul>
+    <li><strong>Clicked</strong> is the number of sent emails with at least one click. <strong>Total clicks</strong> counts every click, so one person clicking three times adds three.</li>
+    <li>The period is when the email was sent. Clicks count whenever they happened.</li>
+    <li>Only links in the HTML version are tracked. A click from the plain text version is not counted.</li>
+    <li>Some mail providers and security scanners open every link before the person sees the email. Those are counted as clicks, so the real rate can be lower.</li>
+    <li>Clicks are only recorded when the click tracking middleware is switched on.</li>
+</ul>
+{% endblock %}

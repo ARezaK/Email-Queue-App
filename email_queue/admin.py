@@ -1,9 +1,14 @@
+from datetime import timedelta
+
 from django import forms
 from django.conf import settings
 from django.contrib import admin
 from django.contrib.auth import get_user_model
+from django.core.exceptions import PermissionDenied
+from django.db.models import Count, Max, Q
 from django.shortcuts import render
-from django.urls import path
+from django.urls import path, reverse
+from django.utils import timezone
 from django.utils.html import format_html
 
 from .models import EmailClick, EmailReplyEvent, EmailUnsubscribe, QueuedEmail
@@ -18,8 +23,46 @@ from .unsubscribe import (
 )
 
 
+# The periods offered on the results page: (value in the address, label, days back or None for all time).
+RESULTS_PERIODS = [
+    ("7", "Last 7 days", 7),
+    ("30", "Last 30 days", 30),
+    ("90", "Last 90 days", 90),
+    ("365", "Last year", 365),
+    ("all", "All time", None),
+]
+RESULTS_DEFAULT_PERIOD = "30"
+
+
+def email_results(since=None):
+    """
+    One row per email type: how many were sent and how many of those were clicked.
+
+    An email counts as clicked when at least one link in it was followed to the site, however many
+    times. `since` limits the rows to emails sent at or after that moment.
+    """
+    sent_emails = QueuedEmail.objects.filter(status="sent")
+    if since is not None:
+        sent_emails = sent_emails.filter(sent_at__gte=since)
+
+    rows = list(
+        sent_emails.values("email_type")
+        .annotate(
+            sent=Count("id", distinct=True),
+            clicked=Count("id", filter=Q(clicks__isnull=False), distinct=True),
+            clicks=Count("clicks"),
+            last_sent_at=Max("sent_at"),
+        )
+        .order_by("-sent", "email_type")
+    )
+    for row in rows:
+        row["click_rate"] = 100 * row["clicked"] / row["sent"]
+    return rows
+
+
 @admin.register(QueuedEmail)
 class QueuedEmailAdmin(admin.ModelAdmin):
+    change_list_template = "admin/email_queue/queuedemail/change_list.html"
     list_display = [
         "id",
         "email_type",
@@ -142,12 +185,54 @@ class QueuedEmailAdmin(admin.ModelAdmin):
         urls = super().get_urls()
         custom_urls = [
             path(
+                "results/",
+                self.admin_site.admin_view(self.results_view),
+                name="email_queue_queuedemail_results",
+            ),
+            path(
                 "<int:email_id>/preview/",
                 self.admin_site.admin_view(self.preview_email_view),
                 name="email_queue_queuedemail_preview",
             ),
         ]
         return custom_urls + urls
+
+    def changelist_view(self, request, extra_context=None):
+        extra_context = {
+            **(extra_context or {}),
+            "results_url": reverse(f"{self.admin_site.name}:email_queue_queuedemail_results"),
+        }
+        return super().changelist_view(request, extra_context=extra_context)
+
+    def results_view(self, request):
+        """Sent and clicked counts for each email type."""
+        if not self.has_view_permission(request):
+            raise PermissionDenied
+
+        period = request.GET.get("period", RESULTS_DEFAULT_PERIOD)
+        days_by_period = {value: days for value, _, days in RESULTS_PERIODS}
+        if period not in days_by_period:
+            period = RESULTS_DEFAULT_PERIOD
+        days = days_by_period[period]
+        since = timezone.now() - timedelta(days=days) if days is not None else None
+
+        rows = email_results(since)
+        changelist_url = reverse(f"{self.admin_site.name}:email_queue_queuedemail_changelist")
+        for row in rows:
+            row["sent_url"] = f"{changelist_url}?status__exact=sent&email_type={row['email_type']}"
+
+        context = {
+            **self.admin_site.each_context(request),
+            "title": "Email results",
+            "opts": self.model._meta,
+            "rows": rows,
+            "periods": [(value, label) for value, label, _ in RESULTS_PERIODS],
+            "period": period,
+            "total_sent": sum(row["sent"] for row in rows),
+            "total_clicked": sum(row["clicked"] for row in rows),
+            "changelist_url": changelist_url,
+        }
+        return render(request, "admin/email_queue/results.html", context)
 
     def preview_email_view(self, request, email_id):
         """Custom view to preview rendered email"""
